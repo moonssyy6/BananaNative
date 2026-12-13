@@ -370,6 +370,8 @@ public final class PackService extends Service {
         // tools take where they take the folders (android/NUP.md "Naming a package"); the dump itself goes to pack_android.py as it is, folder or .nup
         String upRomfs = DumpCheck.versionPath(dump, j.version(), "romfs"), upMain = DumpCheck.versionPath(dump, j.version(), "exefs/main");
         File split = new File(od, "split"), splitTmp = new File(od, "split.tmp"), splitScan = j.splitScan(this), xlate = new File(od, "xlate"), lib = new File(od, "lib");
+        final boolean re9 = "0400A58024718000".equals(j.titleId()) && !engine.simulated();
+        File localProfiles = new File(getFilesDir(), "re9-local-profiles");
         String tool;
         String[] argv;
         // The tools' arguments: the in-process forms (pack_android.py --in-process: the rewriter in the same Python; shader_split.py with J=1 below: no process pool;
@@ -399,13 +401,18 @@ public final class PackService extends Service {
                     j.stepState("split", "pending");
                     return "interrupted";
                 }
-                String bad = splitMatchesProfile(j, split);
+                String bad = re9 ? installRe9LocalTables(j, split, localProfiles) : splitMatchesProfile(j, split);
                 if (bad != null) return bad;
                 tool = "dm/gfx/tools/vk_android_build.py";
                 argv = new String[] {"--target", "vulkan", new File(split, "pkg").getPath(), lib.getPath()};
                 break;
             }
             case "pack":
+                if (re9) {
+                    if (!Outputs.complete(split)) { j.stepState("split", "pending"); return "interrupted"; }
+                    String bad = installRe9LocalTables(j, split, localProfiles);
+                    if (bad != null) return bad;
+                }
                 tool = "scripts/pack_android.py";
                 argv = new String[] {dump.getPath(), "--version", v, "--out", pack.getPath(), "--shader-cache", j.shaderCache().getPath(), "--keep-code", "-j", "1", "--in-process"};
                 break;
@@ -426,6 +433,11 @@ public final class PackService extends Service {
         }
         int workers = Math.max(1, Runtime.getRuntime().availableProcessors() - 2);
         PackEngine.setenv("DM_GAME", j.titleId());
+        boolean local = re9 && (s.equals("shaders") || s.equals("pack"));
+        PackEngine.setenv("DM_GAMES_DIR", local ? localProfiles.getPath() : "");
+        PackEngine.setenv("DM_GAMES_FIRST", local ? "1" : "");
+        PackEngine.setenv("DM_RE9_STRICT_SCAN", re9 ? "1" : "");
+        if (re9) workers = Math.min(workers, 2);
         PackEngine.setenv("DM_REWRITE_J", "1");
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));
         PackEngine.setenv("J", s.equals("split") ? "1" : String.valueOf(workers));   // the split's J is its process pool: 1 = in this process
@@ -476,6 +488,45 @@ public final class PackService extends Service {
      * null when the split found the shaders the app's profile lists (its shader_map.tsv byte for byte, as a Mac split of the same dump does), else what to do.
      * vk_android_build.py builds the keys of the profile's map from the split's package: another map means a dump with other shaders (modified, or incomplete).
      */
+    /**
+     * Experimental RE9 only: upstream does not publish its complete shader map. Derive it
+     * from this job's locally verified dump; do not replace the APK's bundled profile or
+     * upload the dump. Recreate the private overlay before each consumer, including retries.
+     */
+    private String installRe9LocalTables(Job j, File split, File root) {
+        try {
+            DumpCheck.Result verified = DumpCheck.check(j.dump(), false);
+            if (!verified.ok() || !j.titleId().equals(verified.titleId) || j.version() != verified.version)
+                return "RE9: the verified game build changed; add the correct dump again";
+            File src = new File(PackNative.repo(), "dm/games/" + j.titleId());
+            File dst = new File(root, j.titleId());
+            Job.deleteTree(dst);
+            if (!dst.mkdirs() && !dst.isDirectory()) return "RE9: cannot create local shader profile";
+            Files.copy(new File(src, "game.tsv").toPath(), new File(dst, "game.tsv").toPath());
+            String[] tables = {"shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv"};
+            for (String table : tables) {
+                File f = new File(split, table);
+                if (!f.isFile() || f.length() == 0) return "RE9: missing generated " + table;
+                Files.copy(f.toPath(), new File(dst, table).toPath());
+            }
+            long count = 0;
+            try (java.io.BufferedReader in = Files.newBufferedReader(new File(dst, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)) {
+                for (String line; (line = in.readLine()) != null;) {
+                    if (line.isEmpty() || line.startsWith("#") || line.startsWith("package\\t")) continue;
+                    String[] c = line.split("\\t", 5);
+                    if (c.length != 5 || !c[0].endsWith(".bin") || !c[3].matches("[0-9a-f]{16}"))
+                        return "RE9: invalid generated shader row";
+                    count++;
+                }
+            }
+            if (count == 0) return "RE9: no shaders found; the dump or archive reader is incomplete";
+            Log.i(TAG, "RE9: local shader profile: " + count + " entries");
+            return null;
+        } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+            return "RE9: cannot prepare local shader tables: " + e.getMessage();
+        }
+    }
+
     private String splitMatchesProfile(Job j, File split) {
         if (engine.simulated()) return null;
         File have = new File(split, "shader_map.tsv");

@@ -3137,6 +3137,7 @@ def main():
         dumps = [d for d in dumps if skey(d[2], d[3]) not in have]
         results.append(('nvn_shdump', {skey(c, k): (w, st, c, k) for w, st, c, k in dumps}, var_pairs(dumps), {}))
     bad = [extra[1] for *_, extra in results if isinstance(extra, tuple)]
+    if bad and os.environ.get('DM_RE9_STRICT_SCAN') == '1': red(f'{len(bad)} file(s) could not be read (first: {bad[0]}); refusing incomplete RE9 shader map')
     if bad: print(f'[RED] {len(bad)} file(s) could not be read, their shaders are left out (first: {bad[0]})', flush=True)   # build_ipa_from_nsp.py reads this line
     per_src = collections.Counter(); pairs = set()
     for rel, uniq, pr, _ in results:
@@ -3146,6 +3147,7 @@ def main():
                 if not same_shader(keys[key][2:4], v[2:4]): red(f'key {key} is the same but the control section or code area differs ({v[0]} / {keys[key][0]})')
                 continue
             keys[key] = v; per_src[group(v[0])] += 1
+    if not keys and os.environ.get("DM_RE9_STRICT_SCAN") == "1": red("RE9: no shaders found in the dump")
     mesh_pairs = {x for x in pairs if x[2:] in (('mesh',), ('task',))}; pairs -= mesh_pairs
     prog = {(a, b) for a, b, *t in pairs if t} - pairs; pairs = {x for x in pairs if len(x) == 2}
     sp, cover = separable_pairs(keys); pairs |= sp

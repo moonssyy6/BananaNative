@@ -1,9 +1,9 @@
-name: RE9 Xclipse - experimental Android host APK
+name: RE9 Xclipse - local shader preparation APK
 on:
   workflow_dispatch:
   push:
     branches: [android]
-    paths: ['.github/workflows/re9-host-apk.yml', 'dm/games/0400A58024718000/**', 'dm/gfx/tools/shader_split.py']
+    paths: ['.github/workflows/re9-host-apk.yml', 'dm/games/0400A58024718000/**', 'dm/gfx/tools/shader_split.py', 'scripts/pack_android.py', 'android/app/**']
 permissions:
   contents: read
   actions: read
@@ -45,18 +45,18 @@ jobs:
             test -s "$RUNNER_TEMP/native-stage/stage/lib/$lib"
             file "$RUNNER_TEMP/native-stage/stage/lib/$lib"
           done
-          python3 -m py_compile dm/gfx/tools/shader_split.py
+          python3 -m py_compile dm/gfx/tools/shader_split.py scripts/pack_android.py
           python3 dm/games/game.py header 0400A58024718000 "$RUNNER_TEMP/game_profile.h"
           profile=dm/games/0400A58024718000
           for table in shader_map.tsv shader_facts.tsv shader_pairs.tsv pso_pairs.tsv; do
-            if [ ! -s "$profile/$table" ]; then echo "::warning::Missing $table - diagnostic host only, game preparation remains blocked"; fi
+            if [ ! -s "$profile/$table" ]; then echo "::warning::Missing $table - generated locally from the verified dump in the experimental APK"; fi
           done
-      - name: Build actual native host and signed diagnostic APK
+      - name: Build signed RE9 experimental APK
         working-directory: android/app
         shell: bash
         run: |
           set -euo pipefail
-          bash gradlew --no-daemon -PnxGames=0400A58024718000 -PnxApp=re9xclipse -PnxLabel="RE9 Xclipse Diagnostic" -PnxVersion=0.1-diagnostic -PnxLsfg=false -PnxPackEngine=native -PnxPackStage="$RUNNER_TEMP/native-stage/stage" apk
+          bash gradlew --no-daemon -PnxGames=0400A58024718000 -PnxApp=re9xclipse -PnxLabel="RE9 Xclipse Experimental" -PnxVersion=0.2-experimental -PnxVersionCode=2 -PnxLsfg=false -PnxPackEngine=native -PnxPackStage="$RUNNER_TEMP/native-stage/stage" apk
           apk=out/nxnative-android-re9xclipse.apk
           test -s "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
@@ -69,11 +69,11 @@ jobs:
               assert z.testzip() is None
           PY
           mkdir -p "$RUNNER_TEMP/re9-output"
-          cp "$apk" "$RUNNER_TEMP/re9-output/RE9-Xclipse-DIAGNOSTIC.apk"
-          printf '%s\n' 'Diagnostic host only. Not a playable RE9 port. Game shader tables, Vulkan compatibility and device tests are still required. No game files are included.' > "$RUNNER_TEMP/re9-output/README.txt"
+          cp "$apk" "$RUNNER_TEMP/re9-output/RE9-Xclipse-V2-EXPERIMENTAL.apk"
+          printf '%s\n' 'Experimental local shader preparation from a verified user dump. No game files included. Gameplay and Xclipse compatibility remain unverified.' > "$RUNNER_TEMP/re9-output/README.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: RE9-Xclipse-DIAGNOSTIC-not-playable
+          name: RE9-Xclipse-V2-EXPERIMENTAL
           path: ${{ runner.temp }}/re9-output
           if-no-files-found: error
           retention-days: 7

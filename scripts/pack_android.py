@@ -392,7 +392,8 @@ def main():
         rows = [('format', str(FORMAT)), ('title_id', f'{app:016X}'), ('name', g.get('name', '')), ('version', str(ver)), ('target', 'android'),
                 ('modules', ' '.join(mods)), *[('build', f'{m}={ids[m]}') for m in mods], ('romfs', rel(romfs)),
                 *[('aoc', f'{tid - app - 0x1000}\t{rel(p)}') for tid, p in sorted(dlc.items())],
-                *([('shaders', shaders.relative_to(out).as_posix())] if shaders else []), ('packer', commit())]
+                *([('shaders', shaders.relative_to(out).as_posix())] if shaders else []),
+                *([('shader_inputs', dmsh_chain.inputs(g))] if shaders and g.id == '0400A58024718000' else []), ('packer', commit())]
         tmp = out / 'pack.tsv.partial'
         tmp.write_text(''.join(f'{k}\t{v}\n' for k, v in rows)); tmp.rename(out / 'pack.tsv')
         size = sum(f.stat().st_size for f in out.rglob('*') if f.is_file())

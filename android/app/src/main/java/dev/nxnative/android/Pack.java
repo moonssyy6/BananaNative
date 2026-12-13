@@ -101,6 +101,7 @@ final class Pack {
         String inputs = prof == null ? "unknown" : prof.shaderInputs;
         File lib = libraryOf(dir);
         if (lib != null) {
+            if ("local".equals(inputs) && "0400A58024718000".equals(titleId)) return re9LibraryProblem(dir, lib, titleId);
             // Current only with the stamp of this APK's profile inputs, as pack_android.py's library_current asks: a library built from other shader tables
             // loads but lacks or misplaces shaders, and the pack step would refuse to take it
             if ("unknown".equals(inputs)) return null;
@@ -128,6 +129,34 @@ final class Pack {
         String need = BuildConfig.NX_DMSH_VK_CHAIN;
         if (have.isEmpty()) return "The pack folder " + dir + " has no shader library: this app needs shaders/v-" + need + "/dmsh_vk.lib in it.";
         return "The pack folder " + dir + " has the shader library version " + String.join(", ", have) + ", but this app needs version " + need + " (shaders/v-" + need + "/dmsh_vk.lib).";
+    }
+
+    /** Local-profile RE9 packs still need a consistent game, current chain, ABI and input digest. */
+    private static String re9LibraryProblem(File dir, File lib, String titleId) {
+        try {
+            String expected = null;
+            for (String line : Files.readAllLines(new File(dir, "pack.tsv").toPath(), StandardCharsets.UTF_8))
+                if (line.startsWith("shader_inputs\\t")) expected = line.substring("shader_inputs\\t".length()).trim();
+            if (expected == null || !expected.matches("[0-9a-f]{12}")) return "RE9: prepare the local shader profile again (missing input digest).";
+            Map<String, String> stamp = new LinkedHashMap<>();
+            for (String line : Files.readAllLines(new File(lib.getParentFile(), "inputs.tsv").toPath(), StandardCharsets.UTF_8)) {
+                int t = line.indexOf('\\t');
+                if (t > 0 && !line.startsWith("#")) stamp.put(line.substring(0, t), line.substring(t + 1).trim());
+            }
+            if (!titleId.equals(stamp.get("game")) || !expected.equals(stamp.get("inputs")))
+                return "RE9: shader library stamp does not match this pack.";
+            byte[] h = new byte[132];
+            try (RandomAccessFile f = new RandomAccessFile(lib, "r")) { f.readFully(h); }
+            if (!BuildConfig.NX_DMSH_VK_CHAIN.equals(headerField(h, 24)) || !titleId.equals(headerField(h, 40))
+                    || !expected.equals(headerField(h, 56)) || !BuildConfig.NX_DMSH_VK_ABI.equals(headerField(h, 116)))
+                return "RE9: shader library header is incompatible with this pack.";
+            return null;
+        } catch (IOException | RuntimeException e) {
+            return "RE9: cannot validate the local shader library: " + e.getMessage();
+        }
+    }
+    private static String headerField(byte[] h, int offset) {
+        return new String(h, offset, 16, StandardCharsets.US_ASCII).replace("\\0", "").trim();
     }
 
     private static String one(Map<String, List<String>> rows, String key) throws IOException {
