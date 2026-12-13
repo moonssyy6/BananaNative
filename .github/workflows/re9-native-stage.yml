@@ -1,0 +1,55 @@
+name: RE9 Xclipse - native dependencies (experimental)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-native-stage:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install Android SDK and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          test -x "$SDKMANAGER"
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null
+          "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "$SDK/cmake/3.22.1/bin" >> "$GITHUB_PATH"
+          dotnet --info
+      - name: Build native packer and shader translator
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --version
+          ninja --version
+          zsh android/ondevice/build.sh "$RUNNER_TEMP/re9-stage"
+          for lib in libpython3.14.so libnxpack.so libdmsh_xlate.so libSPIRV-Tools-shared.so; do
+            test -s "$RUNNER_TEMP/re9-stage/stage/lib/$lib"
+            file "$RUNNER_TEMP/re9-stage/stage/lib/$lib"
+          done
+          tar -czf "$RUNNER_TEMP/android-arm64-native-stage.tar.gz" -C "$RUNNER_TEMP/re9-stage" stage
+      - name: Upload native dependencies (not an APK)
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-native-stage
+          path: ${{ runner.temp }}/android-arm64-native-stage.tar.gz
+          if-no-files-found: error
+          retention-days: 3
