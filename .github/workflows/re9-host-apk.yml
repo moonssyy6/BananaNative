@@ -1,0 +1,73 @@
+name: RE9 Xclipse - experimental Android host APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [android]
+    paths: ['.github/workflows/re9-host-apk.yml', 'dm/games/0400A58024718000/**', 'dm/gfx/tools/shader_split.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-arm64-native-stage
+          run-id: '49122807514'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/native-stage
+      - name: Check native libraries and profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/native-stage/android-arm64-native-stage.tar.gz" -C "$RUNNER_TEMP/native-stage"
+          for lib in libpython3.14.so libnxpack.so libdmsh_xlate.so libSPIRV-Tools-shared.so; do
+            test -s "$RUNNER_TEMP/native-stage/stage/lib/$lib"
+            file "$RUNNER_TEMP/native-stage/stage/lib/$lib"
+          done
+          python3 -m py_compile dm/gfx/tools/shader_split.py
+          python3 dm/games/game.py header 0400A58024718000 "$RUNNER_TEMP/game_profile.h"
+          profile=dm/games/0400A58024718000
+          for table in shader_map.tsv shader_facts.tsv shader_pairs.tsv pso_pairs.tsv; do
+            if [ ! -s "$profile/$table" ]; then echo "::warning::Missing $table - diagnostic host only, game preparation remains blocked"; fi
+          done
+      - name: Build actual native host and signed diagnostic APK
+        working-directory: android/app
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash gradlew --no-daemon -PnxGames=0400A58024718000 -PnxApp=re9xclipse -PnxLabel="RE9 Xclipse Diagnostic" -PnxVersion=0.1-diagnostic -PnxLsfg=false -PnxPackEngine=native -PnxPackStage="$RUNNER_TEMP/native-stage/stage" apk
+          apk=out/nxnative-android-re9xclipse.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              expected = ['AndroidManifest.xml', 'classes.dex', 'assets/pack/tools.zip', 'assets/pack/python.zip']
+              expected += ['lib/arm64-v8a/'+n for n in ['libnxhost_0400A58024718000.so','libnxlaunch_0400A58024718000.so','libpython3.14.so','libnxpack.so','libdmsh_xlate.so','libSPIRV-Tools-shared.so']]
+              assert not set(expected)-set(z.namelist()), set(expected)-set(z.namelist())
+              assert z.testzip() is None
+          PY
+          mkdir -p "$RUNNER_TEMP/re9-output"
+          cp "$apk" "$RUNNER_TEMP/re9-output/RE9-Xclipse-DIAGNOSTIC.apk"
+          printf '%s\n' 'Diagnostic host only. Not a playable RE9 port. Game shader tables, Vulkan compatibility and device tests are still required. No game files are included.' > "$RUNNER_TEMP/re9-output/README.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RE9-Xclipse-DIAGNOSTIC-not-playable
+          path: ${{ runner.temp }}/re9-output
+          if-no-files-found: error
+          retention-days: 7
